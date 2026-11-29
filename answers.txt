@@ -1,0 +1,211 @@
+CSE233 - Operating Systems
+Assignment 2: Basic forks and C Style Development
+(Based on Lab 5 - Process Management)
+=====================================================
+
+PART 1: THE LAB 5 CODE EXAMPLES AND WHAT EACH ONE DOES
+------------------------------------------------------
+
+Exercise 1: Using fork() in C   (process_creation.c)
+----------------------------------------------------
+Code:
+    pid_t pid = fork();
+    if (pid == 0)      -> child  : prints "This is the child process. PID: ..."
+    else if (pid > 0)  -> parent : prints "This is the parent process. PID: ..."
+    else               -> "Fork failed!"
+
+Explanation:
+- fork() is a system call that creates a new process (the CHILD) by making
+  a copy of the calling process (the PARENT). After fork() returns, BOTH
+  processes continue running the same code from the same line.
+- fork() returns a different value in each process, which is how the
+  program tells them apart:
+      0           -> returned in the child
+      positive    -> returned in the parent (it is the child's PID)
+      -1          -> fork failed, no child was created
+- pid_t is the data type used for process IDs.
+- getpid() returns the PID of the process that calls it, so the two lines
+  print two different PIDs (the child's PID is usually the parent's + 1).
+- The order of the two lines can change between runs, because the OS
+  scheduler decides whether the parent or the child runs first.
+
+Sample output:
+    This is the parent process. PID: 400
+    This is the child process. PID: 401
+
+Compile and run:
+    gcc process_creation.c -o process_creation      (or: make process_creation)
+    ./process_creation
+
+
+Exercise 2: Starting Processes in the Background
+------------------------------------------------
+Commands:
+    sleep 300 &
+    jobs
+Explanation:
+- "sleep 300" is a process that does nothing for 300 seconds.
+- The & operator tells the shell to run it in the BACKGROUND: the shell
+  starts it (using fork + exec) but does not wait for it, so you get the
+  prompt back immediately and can keep typing commands. The shell prints
+  the job number and PID, e.g.  [1] 426
+- "jobs" lists the background jobs started from the current shell, with
+  their job number and state (Running / Stopped).
+
+
+Exercise 3: Stopping Processes
+------------------------------
+Commands:
+    ps aux | grep sleep      -> find the PID of the sleep process
+    kill <PID>               -> stop (terminate) it
+    ps aux | grep sleep      -> verify it is gone
+Explanation:
+- "ps aux" lists every process on the system (a = all users, u = user
+  format, x = include processes without a terminal). Piping it into
+  "grep sleep" shows only the lines that contain "sleep". The second
+  column is the PID. (You will also see the "grep sleep" command itself
+  in the list - that is normal.)
+- "kill <PID>" sends a signal to the process. By default it sends SIGTERM
+  (signal 15), which asks the process to terminate. If a process ignores
+  it, "kill -9 <PID>" (SIGKILL) forces it to end.
+- Running ps again shows the sleep process is no longer in the list.
+
+
+Exercise 4: Pausing and Resuming a Process
+------------------------------------------
+Commands:
+    kill -STOP <PID>    -> pause
+    kill -CONT <PID>    -> resume
+Explanation:
+- kill does not only end processes - it sends any signal.
+- SIGSTOP pauses (suspends) the process: it stays in memory but gets no
+  CPU time. In ps its state (STAT column) becomes "T" (stopped) and jobs
+  shows it as "Stopped". SIGSTOP cannot be caught or ignored.
+- SIGCONT continues a stopped process from exactly where it paused. Its
+  state goes back to "S" (sleeping) or "R" (running).
+- (Pressing Ctrl+Z in a terminal sends a similar stop signal to the
+  foreground process; "fg" and "bg" continue it.)
+
+process_control.sh runs Exercises 2, 3 and 4 automatically (make processes).
+
+
+Exercise 5: Role of the Linker   (file1.c, file2.c)
+---------------------------------------------------
+Code:
+- file1.c DEFINES the function hello(), which prints "Hello from file1!".
+- file2.c only DECLARES it (void hello();) and calls it from main().
+Compile and link:
+    gcc file1.c file2.c -o output_program
+    ./output_program        -> Hello from file1!
+Explanation:
+- Each .c file is compiled separately into an object file (.o). When
+  file2.c is compiled, the compiler only knows that hello() exists
+  somewhere (from the declaration); it leaves a "placeholder" for its
+  address.
+- The linker takes file1.o and file2.o, finds that hello() is defined in
+  file1.o, and fills in the placeholder in file2.o with the real address,
+  producing ONE executable, output_program.
+- The Makefile does these steps separately so you can see them:
+      gcc -c file1.c -o file1.o       (compile only)
+      gcc -c file2.c -o file2.o       (compile only)
+      gcc file1.o file2.o -o output_program   (link)
+
+Task - modify one file, recompile and observe the impact of linking:
+- I changed the message in file1.c to "Hello from file1 (modified)!" and
+  ran make. Only file1.c was recompiled; file2.o was reused unchanged and
+  the two were linked again:
+      gcc -Wall -Wextra -g -c file1.c -o file1.o
+      gcc file1.o file2.o -o output_program
+      ./output_program  ->  Hello from file1 (modified)!
+  This shows that main() in file2.c never needed to change: the linker
+  connects it to whatever hello() is currently defined in file1.o.
+- If file2.c is compiled WITHOUT file1.c (gcc file2.c -o broken), the
+  compiler succeeds but the linker fails, because nothing defines hello():
+      undefined reference to `hello'
+      collect2: error: ld returned 1 exit status
+  ("ld" is the linker.) Similarly, defining hello() in both files gives a
+  "multiple definition of `hello'" linker error.
+
+
+Exercise 6: Role of the Loader   (simple_program.c)
+---------------------------------------------------
+Code: a program that prints "This is a simple program."
+Commands:
+    gcc simple_program.c -o simple_program
+    ldd simple_program
+ldd output:
+    linux-vdso.so.1 (0x00007f31b5314000)
+    libc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x00007f31b5000000)
+    /lib64/ld-linux-x86-64.so.2 (0x00007f31b5316000)
+Task - which shared libraries are dynamically loaded when it runs:
+- libc.so.6: the C standard library. It contains printf(), which our
+  program calls. By default gcc links dynamically, so printf's code is NOT
+  copied into simple_program; libc is loaded into memory when the program
+  starts.
+- /lib64/ld-linux-x86-64.so.2: the dynamic linker/loader. The kernel
+  starts this first; it finds and loads libc.so.6 and connects the
+  program's printf call to it.
+- linux-vdso.so.1: a small "virtual" shared library the kernel puts
+  into every process so some system calls (e.g. getting the time) run
+  faster. It has no file on disk, which is why no path is shown.
+- The hexadecimal numbers are the memory addresses where each library is
+  loaded. They change on each run because of ASLR (Address Space Layout
+  Randomization), a security feature.
+
+
+PART 2: WHAT IS THE JOB OF THE LINKER?
+--------------------------------------
+Building a C program goes through four stages:
+    preprocessing -> compiling -> assembling -> LINKING
+The compiler turns each source file into an object file (.o) containing
+machine code, but object files are incomplete: they may use functions
+defined in other files or in libraries (like hello() or printf()), and
+their addresses are not final.
+
+The linker (ld, run automatically by gcc) combines the object files and
+libraries into one executable file. Its jobs are:
+ 1. Symbol resolution: match every function/variable that is used with
+    exactly one definition. Missing -> "undefined reference" error;
+    defined twice -> "multiple definition" error.
+ 2. Relocation: merge the code and data sections of all object files,
+    give everything its final address, and patch every place in the code
+    that refers to those functions/variables with the correct address.
+ 3. Linking libraries: with static linking, copy the needed library code
+    into the executable; with dynamic linking (the default), just record
+    which shared libraries (.so files, like libc.so.6) are needed, so they
+    can be loaded at run time.
+ 4. Producing the executable file (ELF format on Linux) with an entry
+    point where execution starts.
+Example from the lab: the linker combined file1.o and file2.o so that the
+call to hello() in file2.c reaches the code in file1.c.
+
+
+PART 3: WHAT IS THE JOB OF THE LOADER?
+--------------------------------------
+The loader is the part of the operating system that loads an executable
+from disk into memory and starts running it. On Linux it is triggered by
+the exec() system call (for example, when you type ./simple_program, the
+shell does fork() and then exec()). Its jobs are:
+ 1. Check the file is a valid executable (format, permissions).
+ 2. Create a new address space (memory) for the process.
+ 3. Load the program's code and data segments into memory.
+ 4. Set up the stack, including the command-line arguments (argc, argv)
+    and environment variables.
+ 5. For dynamically linked programs, run the dynamic linker
+    (ld-linux-x86-64.so.2), which loads the shared libraries the program
+    needs (as listed by ldd, e.g. libc.so.6) and fills in their addresses.
+ 6. Jump to the program's entry point, which then calls main().
+
+Summary: the LINKER works at BUILD time and produces the executable file;
+the LOADER works at RUN time and puts that file (and its shared libraries)
+into memory and starts it.
+
+
+PART 4: THE MAKEFILE
+--------------------
+    make              -> builds process_creation, output_program, simple_program
+    make run          -> runs all three programs and ldd simple_program
+    make processes    -> runs Exercises 2-4 (process_control.sh)
+    make clean        -> deletes the executables and .o files
+Each target only rebuilds when its source files change (e.g. editing
+file1.c rebuilds only file1.o and re-links output_program).
