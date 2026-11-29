@@ -23,7 +23,7 @@ CSE233 Operating Systems, Assignment 2. It is based on **Lab 5: Process Manageme
 ## Installation
 
 ```bash
-git clone https://github.com/zeyad866/os-assignment2.git
+git clone https://github.com/zeyad866/os-assignment211.git
 cd <your-repo>
 make
 ```
